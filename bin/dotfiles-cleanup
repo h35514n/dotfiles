@@ -61,9 +61,10 @@ deletions = delete_and_record_dirs(to_confirm, deletions) do |dir|
 end
 
 untouched, deleted =
-  deletions
-  .map { _1.sub(Dir.home, "~") }
-  .partition { File.exist?(_1) }
+  deletions.partition { File.exist?(_1) }
+
+untouched.map! { _1.sub(Dir.home, "~") }
+deleted.map! { _1.sub(Dir.home, "~") }
 
 if deletions.empty?
   puts("No deletable files found. No deletions.")
