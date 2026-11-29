@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+
+cores=""
+
+if command -v nproc >/dev/null 2>&1; then
+  cores="$(nproc 2>/dev/null)"
+elif command -v getconf >/dev/null 2>&1; then
+  cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null)"
+elif command -v /usr/sbin/sysctl >/dev/null 2>&1; then
+  cores="$(/usr/sbin/sysctl -n hw.ncpu 2>/dev/null)"
+fi
+
+if [[ ! "${cores}" =~ ^[0-9]+$ ]] || [[ "${cores}" -lt 1 ]]; then
+  cores=2
+fi
+
+printf '%s\n' "${cores}"

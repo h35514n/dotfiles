@@ -1,17 +1,17 @@
 dotfiles
-=========
+========
 
-Installation
-------------
+Installation (macOS)
+--------------------
 
 1. Clone this repo
 
    ```shell
    git clone \
-       --recurse-submodules \
-       --jobs=$(( $(sysctl -n hw.ncpu) - 1 )) \
-       https://github.com/h35514n/dotfiles \
-       ~/.dotfiles
+      --recurse-submodules \
+      --jobs="$(( $(sysctl -n hw.ncpu) - 1 ))" \
+      https://github.com/h35514n/dotfiles \
+      ~/.dotfiles
    ```
 
 2. Run the bootstrap script
@@ -22,4 +22,4 @@ Installation
 
    Stick around to enter your password as needed.
 
-   See Linux [installation notes](./linux/README.md) if needed.
+   See the [Linux installation notes](./linux/README.md) for Linux.

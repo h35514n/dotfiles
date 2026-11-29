@@ -1,11 +1,36 @@
-## Fonts
+dotfiles
+========
+
+Installation (Linux)
+--------------------
+
+1. Clone this repo
+
+   ```sh
+   git clone \
+      --recurse-submodules \
+      --jobs="$(( $(nproc) - 1 ))" \
+      https://github.com/h35514n/dotfiles \
+      ~/.dotfiles
+   ```
+
+2. Run the bootstrap script
+
+   ```sh
+   ~/.dotfiles/bin/bootstrap
+   ```
+   Stick around to enter your password as needed.
+
+Fonts
+-----
 ```
 mkdir ~/.local/share/fonts
 cp -r ~/Dropbox/fonts/**/* ~/.local/share/fonts
 fc-cache -fv
 ```
 
-## Toshy
+Toshy
+-----
 
 https://github.com/RedBearAK/toshy
 
@@ -33,11 +58,13 @@ mv ~/.local/share/* $XDG_DATA_HOME
 ln -s $XDG_DATA_HOME ~/.local/share
 ```
 
-## Set keyboard delay and repeat interval
+Set keyboard delay and repeat interval
+--------------------------------------
 
 Accessibility > Keyboard
 
-## Keybinding config
+Keybinding config
+-----------------
 
 ### Load
 
@@ -77,7 +104,8 @@ for i in {1..9}; do
 done
 ```
 
-## Deprecated Installs
+Deprecated Installs
+-------------------
 
 ### CUDA Toolkit
 ```

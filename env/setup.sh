@@ -17,23 +17,13 @@ case "$(uname -ps)" in
     ;;
 esac
 
-num_cores() {
-  local cores=""
+if [ -z "${DOTFILES_DIR}" ]; then
+  echo "ERROR: DOTFILES_DIR not set in $0"
+  exit 1
+fi
 
-  if [[ "${MACHINE}" == "linux" ]]; then
-    cores="$(nproc 2>/dev/null)"
-  elif command -v /usr/sbin/sysctl >/dev/null; then
-    cores="$(/usr/sbin/sysctl -n hw.ncpu 2>/dev/null)"
-  fi
-
-  if [[ ! "${cores}" =~ ^[0-9]+$ ]] || [[ "${cores}" -lt 1 ]]; then
-    cores=2
-  fi
-
-  echo "${cores}"
-}
-
-MACHINE_CORES="$(($(num_cores) - 1))"
+MACHINE_CORES="$("${DOTFILES_DIR}/bin/num_cores")"
+MACHINE_CORES=$((MACHINE_CORES - 1))
 
 if [[ "${MACHINE_CORES}" -lt 1 ]]; then
   MACHINE_CORES=1
@@ -42,11 +32,6 @@ fi
 export MACHINE
 export MACHINE_CORES
 export HOMEBREW_PREFIX
-
-if [ -z "${DOTFILES_DIR}" ]; then
-  echo "ERROR: DOTFILES_DIR not set in $0"
-  exit 1
-fi
 
 # XDG setup
 # -----------------------------
