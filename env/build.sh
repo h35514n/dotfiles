@@ -24,7 +24,7 @@ build_flags_export() {
 }
 
 build_flags_inspect() {
-  echo """
+  printf '%b\n' """
   CC:\t${CC}
   CXX:\t${CXX}
   SDKROOT: ${SDKROOT}
@@ -83,7 +83,16 @@ build_flags_set() {
         shift
         ;;
       icu4c)
-        ICU4C_VERSION=$(ls "${HOMEBREW_PREFIX}/opt" | grep -E '^icu4c@[0-9]+$' | sort -V | tail -1 | grep -oE '[0-9]+')
+        ICU4C_VERSION="$(
+          for icu4c_path in "${HOMEBREW_PREFIX}"/opt/icu4c@[0-9]*; do
+            [[ -d "${icu4c_path}" && "${icu4c_path##*@}" =~ ^[0-9]+$ ]] \
+              && printf '%s\n' "${icu4c_path##*@}"
+          done | sort -V | tail -1
+        )"
+        if [[ -z "${ICU4C_VERSION}" ]]; then
+          printf 'ERROR: no versioned icu4c installation found under %s/opt\n' "${HOMEBREW_PREFIX}" >&2
+          return 1
+        fi
         LDFLAGS+=" -L${HOMEBREW_PREFIX}/opt/icu4c@${ICU4C_VERSION}/lib"
         CFLAGS+=" -I${HOMEBREW_PREFIX}/opt/icu4c@${ICU4C_VERSION}/include"
         CPPFLAGS+=" -I${HOMEBREW_PREFIX}/opt/icu4c@${ICU4C_VERSION}/include"
@@ -188,7 +197,7 @@ build_flags_set() {
         CFLAGS+=" ${OPTFLAGS} ${WARNFLAGS}"
         CPPFLAGS+=" ${OPTFLAGS} ${WARNFLAGS}"
         build_flags_export
-        [ ! $quiet_mode ] && build_flags_inspect
+        [[ -z "${quiet_mode}" ]] && build_flags_inspect
         return
         ;;
       *)

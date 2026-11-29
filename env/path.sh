@@ -4,7 +4,7 @@
 [[ -z "${XDG_DATA_HOME}" ]]   && echo "WARNING: XDG_DATA_HOME is not set in ${0}"
 [[ -z "${HOMEBREW_PREFIX}" ]] && echo "WARNING: HOMEBREW_PREFIX is not set in ${0}"
 
-if [ -n "$ZSH_VERSION" ]; then
+if [ -n "${ZSH_VERSION}" ]; then
   setopt NULL_GLOB
 fi
 
@@ -29,7 +29,7 @@ PATH+=":${HOMEBREW_PREFIX}/opt/trash/bin"
 PATH+=":${HOMEBREW_PREFIX}/share/git-core/contrib/diff-highlight"
 
 for gnubin in "${HOMEBREW_PREFIX}"/opt/*/libexec/gnubin; do
-  [ -d "$gnubin" ] || continue
+  [ -d "${gnubin}" ] || continue
   PATH+=":${gnubin}"
 done
 
@@ -48,10 +48,10 @@ PATH+=":/Library/TeX/texbin"
 export PATH
 
 for gnuman in "${HOMEBREW_PREFIX}"/opt/*/libexec/gnuman; do
-  [ -d "$gnuman" ] || continue
+  [ -d "${gnuman}" ] || continue
   MANPATH+=":${gnuman}"
 done
 
-if [ -n "$ZSH_VERSION" ]; then
+if [ -n "${ZSH_VERSION}" ]; then
   unsetopt NULL_GLOB
 fi

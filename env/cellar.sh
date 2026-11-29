@@ -9,4 +9,5 @@ if [[ "${MACHINE}" != "linux" ]]; then
 
 fi
 
-export LMSTUDIO_HOME="$(\cat ${HOME}/.lmstudio-home-pointer 2>/dev/null)"
+LMSTUDIO_HOME="$(cat "${HOME}/.lmstudio-home-pointer" 2>/dev/null)"
+export LMSTUDIO_HOME
