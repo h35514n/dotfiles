@@ -19,7 +19,7 @@ Technical English:
 
 ## Commit messages
 
-Write commits as a sequence of small, incremental commits, each doing one thing.
+Make commmits as you work. Write commit messages as a sequence of small, incremental commits, each doing one thing and maintaining correctness.
 
 **Subject line**
 
