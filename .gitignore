@@ -11,6 +11,7 @@ state
 # state files miscategorized as config
 
 /config/.android
+/config/.wrangler
 /config/colima
 /config/cups/
 /config/cursor/
@@ -22,6 +23,7 @@ state
 /config/linear/
 /config/mlflow/
 /config/opencode/
+/config/statements
 /config/stripe
 /config/zsh/.zcompdump
 /config/zsh/.zsh_history
@@ -58,3 +60,5 @@ state
 !/config/toshy/toshy_config.py
 # ---------------------------------------
 
+TODO.org
+bin/python3.*
