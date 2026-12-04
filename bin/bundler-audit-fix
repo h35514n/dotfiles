@@ -1,0 +1,533 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# bundler-audit-fix
+#
+# Fetch origin, audit the remote default branch's Gemfile.lock with
+# bundler-audit, and if patchable vulnerabilities exist, create a
+# bundler-audit-MMDD branch, conservatively update vulnerable gems, and commit
+# Gemfile.lock with version transitions and the advisory report.
+
+require 'bundler'
+require 'json'
+require 'open3'
+require 'optparse'
+require 'tempfile'
+require 'tmpdir'
+
+# Automates resolving bundler-audit advisories on a fresh branch from origin's default branch.
+module BundlerAuditFix
+  RAILS_GEMS = %w[
+    rails
+    actioncable
+    actionmailbox
+    actionmailer
+    actionpack
+    actiontext
+    actionview
+    activejob
+    activemodel
+    activerecord
+    activestorage
+    activesupport
+    railties
+  ].freeze
+
+  ANSI_ESCAPE = /\e\[[0-9;]*m/.freeze
+
+  AdvisoryFinding = Struct.new(:gem_name, :advisory_id, :patchable, keyword_init: true)
+
+  # Subprocess helpers running outside any parent Bundler environment.
+  module Shell
+    # Minimal Process::Status stand-in when an executable does not exist.
+    class FailedStatus
+      def success?
+        false
+      end
+    end
+
+    module_function
+
+    def unbundled(&block)
+      defined?(Bundler) ? Bundler.with_unbundled_env(&block) : yield
+    end
+
+    def capture(*cmd)
+      unbundled { Open3.capture2(*cmd) }
+    rescue Errno::ENOENT
+      ['', FailedStatus.new]
+    end
+
+    def quiet?(*cmd)
+      unbundled { system(*cmd, out: File::NULL, err: File::NULL) == true }
+    end
+
+    def stream?(*cmd)
+      unbundled { system(*cmd) == true }
+    end
+
+    def checked!(*cmd)
+      abort_with("Command failed: #{cmd.join(' ')}") unless stream?(*cmd)
+    end
+
+    def abort_with(message)
+      warn "Error: #{message}"
+      exit 1
+    end
+  end
+
+  # Command-line argument parsing.
+  class Options
+    def self.parse(argv)
+      new.parse(argv)
+    end
+
+    def parse(argv)
+      branch, positional = run_parser(argv)
+      validate_arguments!(branch, positional)
+      normalize_branch(branch || positional.first)
+    rescue OptionParser::InvalidOption, OptionParser::MissingArgument => e
+      Shell.abort_with(e.message)
+    end
+
+    private
+
+    def run_parser(argv)
+      branch = nil
+      positional = build_parser { |val| branch = val }.parse(argv)
+      [branch, positional]
+    end
+
+    def build_parser(&on_branch)
+      OptionParser.new do |opts|
+        opts.banner = 'Usage: bundler-audit-fix [-b BRANCH] [BRANCH]'
+        opts.separator "\nAudit origin default branch with bundler-audit, conservatively bump"
+        opts.separator "vulnerable gems on a new branch, and commit Gemfile.lock.\n\n"
+        opts.on('-b', '--branch NAME', 'Branch name to create (default: bundler-audit-MMDD)', &on_branch)
+        opts.on('-h', '--help', 'Display this help message') { puts(opts) || exit(0) }
+      end
+    end
+
+    def validate_arguments!(branch, positional)
+      Shell.abort_with("Unexpected arguments: #{positional.join(' ')}") if positional.size > 1
+      Shell.abort_with('Specify branch name either positionally or with -b, not both.') if branch && positional.any?
+    end
+
+    def normalize_branch(raw)
+      chosen = raw || Time.now.strftime('bundler-audit-%m%d')
+      normalized = chosen.strip.tr(' ', '-')
+      Shell.abort_with('Branch name cannot be empty.') if normalized.empty?
+      normalized
+    end
+  end
+
+  # Git repository inspection and branch management.
+  class GitRepo
+    def initialize(branch)
+      @branch = branch
+    end
+
+    def validate!
+      ensure_work_tree!
+      ensure_gemfiles!
+      ensure_clean_tree!
+      ensure_branch_available!
+      Shell.abort_with("'bundle' executable not found on PATH.") unless Shell.quiet?('bundle', '--version')
+    end
+
+    def fetch_and_resolve_default!
+      puts 'Fetching origin...'
+      Shell.checked!('git', 'fetch', 'origin')
+      resolve_default_remote_branch
+    end
+
+    def current_ref
+      sym, status = Shell.capture('git', 'symbolic-ref', '--short', '-q', 'HEAD')
+      return sym.strip if status.success? && !sym.strip.empty?
+
+      sha, sha_status = Shell.capture('git', 'rev-parse', 'HEAD')
+      Shell.abort_with('Unable to determine current HEAD.') unless sha_status.success?
+      sha.strip
+    end
+
+    def checkout_new_branch!(default_ref, original_ref)
+      Shell.checked!('git', 'checkout', '-b', @branch, '--no-track', default_ref)
+      return if File.file?('Gemfile') && File.file?('Gemfile.lock')
+
+      rollback!(original_ref)
+      Shell.abort_with("#{default_ref} does not have both Gemfile and Gemfile.lock in this directory.")
+    end
+
+    def rollback!(original_ref)
+      Shell.quiet?('git', 'checkout', '--', 'Gemfile.lock')
+      Shell.quiet?('git', 'checkout', original_ref)
+      Shell.quiet?('git', 'branch', '-D', @branch)
+    end
+
+    def commit_lockfile!(message)
+      Shell.checked!('git', 'add', '--', 'Gemfile.lock')
+      Tempfile.create('bundler-audit-commit-') do |file|
+        file.write(message)
+        file.flush
+        Shell.checked!('git', 'commit', '-F', file.path)
+      end
+    end
+
+    def relative_prefix
+      prefix, status = Shell.capture('git', 'rev-parse', '--show-prefix')
+      Shell.abort_with('Failed to determine repository path prefix.') unless status.success?
+      prefix.chomp("\n")
+    end
+
+    def write_blob_if_present(object_spec, dest_path)
+      return false unless Shell.quiet?('git', 'cat-file', '-e', object_spec)
+
+      content, status = Shell.capture('git', 'show', object_spec)
+      Shell.abort_with("Failed to read #{object_spec}.") unless status.success?
+      File.write(dest_path, content)
+      true
+    end
+
+    private
+
+    def ensure_work_tree!
+      inside, status = Shell.capture('git', 'rev-parse', '--is-inside-work-tree')
+      return if status.success? && inside.strip == 'true'
+
+      Shell.abort_with('Current directory is not inside a git repository.')
+    end
+
+    def ensure_gemfiles!
+      return if File.file?('Gemfile') && File.file?('Gemfile.lock')
+
+      Shell.abort_with('Current directory must contain Gemfile and Gemfile.lock.')
+    end
+
+    def ensure_clean_tree!
+      porcelain, status = Shell.capture('git', 'status', '--porcelain')
+      Shell.abort_with('Git status check failed.') unless status.success?
+      Shell.abort_with('Working tree is not clean. Commit or stash changes first.') unless porcelain.strip.empty?
+    end
+
+    def ensure_branch_available!
+      unless Shell.quiet?('git', 'check-ref-format', '--branch', @branch)
+        Shell.abort_with("Invalid branch name: '#{@branch}'.")
+      end
+      return unless Shell.quiet?('git', 'show-ref', '--verify', '--quiet', "refs/heads/#{@branch}")
+
+      Shell.abort_with("Branch '#{@branch}' already exists locally. Pass another name via -b.")
+    end
+
+    def resolve_default_remote_branch
+      ref = origin_head_symref || origin_ls_remote_head || fallback_origin_branch
+      ref || Shell.abort_with("Could not determine default branch for remote 'origin'.")
+    end
+
+    def origin_head_symref
+      symref, status = Shell.capture('git', 'symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD')
+      candidate = symref.strip
+      candidate if status.success? && !candidate.empty? && remote_ref_exists?(candidate)
+    end
+
+    def origin_ls_remote_head
+      out, status = Shell.capture('git', 'ls-remote', '--symref', 'origin', 'HEAD')
+      return nil unless status.success?
+
+      match = out.match(%r{^ref:\s+refs/heads/(\S+)\s+HEAD$})
+      return nil unless match
+
+      candidate = "origin/#{match[1]}"
+      candidate if remote_ref_exists?(candidate)
+    end
+
+    def fallback_origin_branch
+      %w[origin/main origin/master].find { |ref| remote_ref_exists?(ref) }
+    end
+
+    def remote_ref_exists?(short_remote_ref)
+      Shell.quiet?('git', 'show-ref', '--verify', '--quiet', "refs/remotes/#{short_remote_ref}")
+    end
+  end
+
+  # Resolves and invokes bundler-audit against remote blobs or the working tree.
+  class Auditor
+    def self.resolve_command
+      return %w[bundle exec bundle-audit] if bundled_audit_available?
+      return %w[bundle-audit] if Shell.quiet?('bundle-audit', 'version')
+
+      mise_global_cmd || Shell.abort_with("'bundle-audit' not found. Install bundler-audit or add it to Gemfile.")
+    end
+
+    def self.bundled_audit_available?
+      File.file?('Gemfile.lock') &&
+        File.read('Gemfile.lock').match?(/^\s{4}bundler-audit\s+\(/) &&
+        Shell.quiet?('bundle', 'exec', 'bundle-audit', 'version')
+    end
+
+    def self.mise_global_cmd
+      xdg_data = ENV.fetch('XDG_DATA_HOME', File.join(Dir.home, '.local/share'))
+      mise_dir = ENV.fetch('MISE_DIR', File.join(xdg_data, 'mise'))
+      ruby_bin = File.join(mise_dir, 'installs/ruby/global/bin/ruby')
+      audit_bin = File.join(mise_dir, 'installs/ruby/global/bin/bundle-audit')
+      return nil unless File.executable?(ruby_bin) && File.file?(audit_bin)
+
+      [ruby_bin, audit_bin] if Shell.quiet?(ruby_bin, audit_bin, 'version')
+    end
+
+    def initialize(cmd = self.class.resolve_command)
+      @cmd = cmd
+    end
+
+    def audit_remote(git_repo, default_ref)
+      prefix = git_repo.relative_prefix
+      lock_spec = "#{default_ref}:#{prefix}Gemfile.lock"
+
+      Dir.mktmpdir('bundler-audit-fix-') do |tmpdir|
+        unless git_repo.write_blob_if_present(lock_spec, File.join(tmpdir, 'Gemfile.lock'))
+          Shell.abort_with("#{lock_spec} does not exist.")
+        end
+        cfg_spec = "#{default_ref}:#{prefix}.bundler-audit.yml"
+        git_repo.write_blob_if_present(cfg_spec, File.join(tmpdir, '.bundler-audit.yml'))
+        scan_directory(tmpdir, update_db: true)
+      end
+    end
+
+    def check_working_tree_results
+      Dir.mktmpdir('bundler-audit-post-') do |tmpdir|
+        json_path = File.join(tmpdir, 'post.json')
+        Shell.quiet?(*@cmd, 'check', '.', '--format', 'json', '--output', json_path)
+        parse_json_report(json_path)
+      end
+    end
+
+    def extract_findings(results)
+      results.filter_map { |entry| build_finding(entry) }
+    end
+
+    private
+
+    def scan_directory(dir, update_db:)
+      json_path = File.join(dir, 'report.json')
+      flags = update_db ? ['--update'] : []
+      Shell.stream?(*@cmd, 'check', dir, *flags, '--format', 'json', '--output', json_path)
+      results = parse_json_report(json_path)
+      return { results: [], text: '', findings: [] } if results.empty?
+
+      text_out, = Shell.capture(*@cmd, 'check', dir, '--format', 'text')
+      { results: results, text: text_out.gsub(ANSI_ESCAPE, '').strip, findings: extract_findings(results) }
+    end
+
+    def parse_json_report(json_path)
+      unless File.file?(json_path) && !File.empty?(json_path)
+        Shell.abort_with('bundle-audit failed before producing a JSON report.')
+      end
+
+      results = JSON.parse(File.read(json_path))['results']
+      results.is_a?(Array) ? results : Shell.abort_with('Unexpected JSON format from bundle-audit.')
+    rescue JSON::ParserError => e
+      Shell.abort_with("Failed to parse bundle-audit JSON output: #{e.message}")
+    end
+
+    def build_finding(entry)
+      return nil unless entry['type'] == 'unpatched_gem'
+
+      gem_name = entry.dig('gem', 'name')
+      return nil unless gem_name
+
+      advisory = entry['advisory'] || {}
+      AdvisoryFinding.new(
+        gem_name: gem_name,
+        advisory_id: format_advisory_ids(advisory),
+        patchable: !Array(advisory['patched_versions']).empty?
+      )
+    end
+
+    def format_advisory_ids(advisory)
+      ids = []
+      ids << ensure_prefix(advisory['cve'], 'CVE-') if advisory['cve']
+      ids << ensure_prefix(advisory['ghsa'], 'GHSA-') if advisory['ghsa']
+      ids << advisory['id'].to_s if ids.empty? && advisory['id']
+      ids.uniq.join(', ')
+    end
+
+    def ensure_prefix(val, prefix)
+      str = val.to_s
+      str.start_with?(prefix) ? str : "#{prefix}#{str}"
+    end
+  end
+
+  # Parses Gemfile.lock, runs conservative updates, and formats commit messages.
+  module LockfileOps
+    module_function
+
+    def parse_versions(path = 'Gemfile.lock')
+      Bundler::LockfileParser.new(File.read(path)).specs.group_by(&:name).transform_values do |specs|
+        specs.map { |s| s.version.to_s }.uniq.sort_by { |v| Gem::Version.new(v) }.join(', ')
+      end
+    end
+
+    def conservative_update(gems, locked_versions, patch_only:)
+      units = unlock_units(gems, locked_versions)
+      flags = patch_only ? ['--patch'] : []
+      return if Shell.stream?('bundle', 'update', '--conservative', *flags, *units.flatten.uniq)
+
+      warn 'Batch bundle update failed; retrying each gem group individually...'
+      units.each { |unit| Shell.stream?('bundle', 'update', '--conservative', *flags, *unit) }
+    end
+
+    def unlock_units(gems, locked_versions)
+      return gems.map { |name| [name] } unless (gems & RAILS_GEMS).any? && locked_versions.key?('rails')
+
+      rails_unit = RAILS_GEMS.select { |name| locked_versions.key?(name) }
+      other_units = (gems - RAILS_GEMS).map { |name| [name] }
+      [rails_unit, *other_units]
+    end
+
+    def compute_changes(before_map, after_map, findings)
+      advisories = group_advisories(findings)
+      direct, companion = changed_gem_names(before_map, after_map).partition { |name| advisories.key?(name) }
+      build_change_set(before_map, after_map, advisories, direct, companion)
+    end
+
+    def build_change_set(before_map, after_map, advisories, direct, companion)
+      direct_lines = direct.map { |n| annotate_transition(n, before_map[n], after_map[n], advisories[n]) }
+      companion_lines = companion.map { |n| format_transition(n, before_map[n], after_map[n]) }
+      { direct: direct_lines, companion: companion_lines, empty: direct_lines.empty? && companion_lines.empty? }
+    end
+
+    def changed_gem_names(before_map, after_map)
+      (before_map.keys | after_map.keys).sort.reject { |name| before_map[name] == after_map[name] }
+    end
+
+    def group_advisories(findings)
+      grouped = Hash.new { |h, k| h[k] = [] }
+      findings.each { |f| grouped[f.gem_name] << f.advisory_id unless f.advisory_id.empty? }
+      grouped.transform_values { |ids| ids.flat_map { |s| s.split(', ') }.uniq.join(', ') }
+    end
+
+    def annotate_transition(name, old_ver, new_ver, ids)
+      base = format_transition(name, old_ver, new_ver)
+      ids.to_s.empty? ? base : "#{base} (#{ids})"
+    end
+
+    def format_transition(name, old_ver, new_ver)
+      return "- #{name}: (added) #{new_ver}" if old_ver.nil?
+      return "- #{name}: #{old_ver} (removed)" if new_ver.nil?
+
+      "- #{name}: #{old_ver} -> #{new_ver}"
+    end
+
+    def format_commit_message(changes, advisory_text, remaining_lines = [])
+      sections = ['Bump gems to resolve bundler-audit CVEs', *format_change_sections(changes)]
+      sections << "Remaining unresolved advisories:\n#{remaining_lines.join("\n")}" if remaining_lines.any?
+      sections << "```text\n#{advisory_text}\n```" unless advisory_text.empty?
+      "#{sections.join("\n\n")}\n"
+    end
+
+    def format_change_sections(changes)
+      return ["Updated gems in `Gemfile.lock`:\n#{changes[:companion].join("\n")}"] if changes[:direct].empty?
+
+      out = ["Updated vulnerable gems:\n#{changes[:direct].join("\n")}"]
+      out << "Also updated in `Gemfile.lock`:\n#{changes[:companion].join("\n")}" if changes[:companion].any?
+      out
+    end
+  end
+
+  # Coordinates the end-to-end audit, update, and commit workflow.
+  class Runner
+    def initialize(argv)
+      @branch = Options.parse(argv)
+      @git = GitRepo.new(@branch)
+    end
+
+    def run
+      @git.validate!
+      auditor = Auditor.new
+      default_ref = @git.fetch_and_resolve_default!
+      puts "Auditing #{default_ref}..."
+
+      initial = auditor.audit_remote(@git, default_ref)
+      verify_actionable!(initial, default_ref)
+
+      original_ref = @git.current_ref
+      @git.checkout_new_branch!(default_ref, original_ref)
+      update_and_commit!(initial, original_ref)
+    end
+
+    private
+
+    def verify_actionable!(audit, default_ref)
+      if audit[:results].empty?
+        puts "No vulnerabilities found on #{default_ref}."
+        exit 0
+      end
+      return if patchable_names(audit[:findings]).any?
+
+      warn audit[:text] unless audit[:text].empty?
+      Shell.abort_with("#{unactionable_reason(audit)} reported on #{default_ref}; bundle update cannot fix them.")
+    end
+
+    def unactionable_reason(audit)
+      audit[:findings].empty? ? 'Only insecure gem sources were' : 'Advisories have no patched versions and were'
+    end
+
+    def patchable_names(findings)
+      findings.select(&:patchable).map(&:gem_name).uniq
+    end
+
+    def update_and_commit!(initial, original_ref)
+      auditor = Auditor.new
+      before_versions = LockfileOps.parse_versions
+      remaining = run_tiered_updates(auditor, patchable_names(initial[:findings]), before_versions)
+      changes = LockfileOps.compute_changes(before_versions, LockfileOps.parse_versions, initial[:findings])
+      ensure_lockfile_updated!(changes, initial[:text], original_ref)
+
+      rem_lines = format_remaining_lines(auditor, remaining)
+      @git.commit_lockfile!(LockfileOps.format_commit_message(changes, initial[:text], rem_lines))
+      print_summary(changes, rem_lines)
+    end
+
+    def run_tiered_updates(auditor, targets, before_versions)
+      puts "Updating vulnerable gems conservatively (--patch): #{targets.join(', ')}"
+      LockfileOps.conservative_update(targets, before_versions, patch_only: true)
+
+      remaining = auditor.check_working_tree_results
+      still_patchable = patchable_names(auditor.extract_findings(remaining))
+      return remaining if still_patchable.empty?
+
+      puts "Widening conservative update for remaining gems: #{still_patchable.join(', ')}"
+      LockfileOps.conservative_update(still_patchable, LockfileOps.parse_versions, patch_only: false)
+      auditor.check_working_tree_results
+    end
+
+    def ensure_lockfile_updated!(changes, advisory_text, original_ref)
+      return unless Shell.quiet?('git', 'diff', '--quiet', '--', 'Gemfile.lock') || changes[:empty]
+
+      @git.rollback!(original_ref)
+      warn advisory_text unless advisory_text.empty?
+      Shell.abort_with('Gemfile.lock did not change. Gemfile constraints may prevent updating vulnerable gems.')
+    end
+
+    def print_summary(changes, rem_lines)
+      sha, = Shell.capture('git', 'rev-parse', '--short', 'HEAD')
+      puts "\nCommitted Gemfile.lock updates on branch '#{@branch}' (#{sha.strip}):"
+      (changes[:direct] + changes[:companion]).each { |line| puts "  #{line}" }
+      return if rem_lines.empty?
+
+      warn "\nWARNING: Some bundler-audit advisories remain unresolved after conservative updates:"
+      rem_lines.each { |line| warn "  #{line}" }
+    end
+
+    def format_remaining_lines(auditor, remaining)
+      gem_lines = auditor.extract_findings(remaining).map do |f|
+        "- #{f.gem_name} (#{f.advisory_id.empty? ? 'advisory' : f.advisory_id})"
+      end
+      src_lines = remaining.filter_map do |r|
+        "- insecure source: #{r['source']}" if r['type'] == 'insecure_source'
+      end
+      gem_lines + src_lines
+    end
+  end
+end
+
+BundlerAuditFix::Runner.new(ARGV).run if $PROGRAM_NAME == __FILE__
