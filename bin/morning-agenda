@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Retire any unmodified prior morning Emacs instance, pull ~/Knowledge,
+# launch a new foregrounded GUI Emacs process, and open the Org agenda view.
+
+set -euo pipefail
+
+if [[ -z "${DOTFILES_DIR:-}" ]] || [[ -z "${HOMEBREW_PREFIX:-}" ]]; then
+  export DOTFILES_DIR="${HOME}/.dotfiles"
+  # shellcheck source=/dev/null
+  source "${DOTFILES_DIR}/env/setup.sh"
+fi
+
+KNOWLEDGE_DIR="${KNOWLEDGE_DIR:-${HOME}/Knowledge}"
+PID_FILE="${XDG_RUNTIME_DIR:-${HOME}/.dotfiles/sockets}/morning-agenda.pid"
+if [[ -z "${EMACS_APP:-}" ]]; then
+  if [[ -d "${HOMEBREW_PREFIX}/opt/emacs-plus/Emacs.app" ]]; then
+    EMACS_APP="${HOMEBREW_PREFIX}/opt/emacs-plus/Emacs.app"
+  else
+    EMACS_APP="/opt/homebrew/opt/emacs-plus@31/Emacs.app"
+  fi
+fi
+
+export GIT_TERMINAL_PROMPT=0
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=10}"
+export LANG="${LANG:-en_US.UTF-8}"
+export LC_CTYPE="${LC_CTYPE:-en_US.UTF-8}"
+
+log() {
+  printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
+}
+
+retire_previous_morning_emacs() {
+  [[ -f "${PID_FILE}" ]] || return 0
+
+  local old_pid=""
+  old_pid="$(tr -d '[:space:]' <"${PID_FILE}" || true)"
+  if [[ ! "${old_pid}" =~ ^[0-9]+$ ]] || ! kill -0 "${old_pid}" 2>/dev/null; then
+    rm -f "${PID_FILE}"
+    return 0
+  fi
+
+  local comm=""
+  comm="$(ps -p "${old_pid}" -o comm= 2>/dev/null || true)"
+  if [[ ! "${comm}" =~ [Ee]macs ]]; then
+    rm -f "${PID_FILE}"
+    return 0
+  fi
+
+  log "Requesting clean exit of previous morning Emacs (PID ${old_pid})"
+  kill -USR1 "${old_pid}" 2>/dev/null || return 0
+
+  local i=0
+  while kill -0 "${old_pid}" 2>/dev/null && (( i < 30 )); do
+    sleep 0.1
+    i=$((i + 1))
+  done
+
+  if kill -0 "${old_pid}" 2>/dev/null; then
+    log "Previous morning Emacs (PID ${old_pid}) stayed open (likely unsaved buffers)"
+  else
+    log "Previous morning Emacs (PID ${old_pid}) exited cleanly"
+  fi
+}
+
+git_repo_busy() {
+  local git_dir="${KNOWLEDGE_DIR}/.git"
+  [[ -e "${git_dir}/MERGE_HEAD" ]] ||
+    [[ -e "${git_dir}/CHERRY_PICK_HEAD" ]] ||
+    [[ -e "${git_dir}/REVERT_HEAD" ]] ||
+    [[ -e "${git_dir}/rebase-merge" ]] ||
+    [[ -e "${git_dir}/rebase-apply" ]]
+}
+
+elisp_quote() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  printf '"%s"' "${s}"
+}
+
+pull_knowledge() {
+  PULL_WARNING=""
+  if [[ ! -d "${KNOWLEDGE_DIR}/.git" ]]; then
+    PULL_WARNING="${KNOWLEDGE_DIR} is not a Git repository"
+    log "WARNING: ${PULL_WARNING}"
+    return 0
+  fi
+
+  if git_repo_busy; then
+    PULL_WARNING="repository is mid-rebase or mid-merge; skipped pull"
+    log "WARNING: ${PULL_WARNING}"
+    return 0
+  fi
+
+  local pull_out=""
+  if pull_out=$(git -C "${KNOWLEDGE_DIR}" -c commit.gpgsign=false pull --rebase --autostash 2>&1); then
+    log "Pulled ${KNOWLEDGE_DIR}: ${pull_out}"
+    return 0
+  fi
+
+  log "Pull failed: ${pull_out}"
+  if git_repo_busy; then
+    git -C "${KNOWLEDGE_DIR}" rebase --abort >/dev/null 2>&1 || true
+  fi
+  PULL_WARNING="pull failed — press r in agenda to pull interactively"
+  log "WARNING: ${PULL_WARNING}"
+}
+
+main() {
+  log "Starting morning-agenda"
+
+  retire_previous_morning_emacs
+
+  PULL_WARNING=""
+  pull_knowledge
+
+  local warning_arg="nil"
+  if [[ -n "${PULL_WARNING}" ]]; then
+    warning_arg="$(elisp_quote "${PULL_WARNING}")"
+  fi
+
+  log "Launching new Emacs process from ${EMACS_APP}"
+  open -n "${EMACS_APP}" \
+    --args \
+    --chdir "${KNOWLEDGE_DIR}" \
+    --eval "(dm-org-morning-agenda-on-startup ${warning_arg})"
+
+  log "Launched morning Emacs agenda"
+}
+
+main "$@"
