@@ -17,17 +17,30 @@ Technical English:
 - Preserve technical detail; reduce verbosity, not substance.
 - Use headings and lists only when they improve comprehension.
 
+## Issue branches
+
+- Name each new issue branch with the lowercase issue key alone, for
+  example `ds-185`. Keep the short descriptive title in Git's local
+  branch description.
+- Set the title with `git describe-branch -b ds-185 "Define the work item experience"`.
+  Verify it with `git describe-branch -b ds-185`. Use the actual branch
+  name and title. Preserve an existing accurate description.
+- Keep integration branches and unrelated branches intact.
+
 ## Commit messages
 
-Make commmits as you work. Write commit messages as a sequence of small, incremental commits, each doing one thing and maintaining correctness.
+Commit incrementally during implementation without asking. Keep each
+commit focused on one change and independently correct.
 
 **Subject line**
 
-- Succinct, imperative, sentence case, no trailing period (e.g. "Load rails_helper in connectivity specs").
-- Describe the change, not the file or process. Keep it well under ~70 characters.
-- Start the subject with the ticket key and a colon, for example `API-60568: Load rails_helper in connectivity specs`. Take the key from the branch name or the user's request. Skip the prefix only when no ticket is known.
-- If a ticket key is known from the request or branch, prefix the subject with `KEY: `. Do not repeat the key in the body or trailers.
-- In any `~/.dotfiles` repo, prefix the subject with a tag of the form `type[focus]: `, for example: `feat[org]: `, `fix[git]: `, or `chore[utils]: `.
+- Start with a lowercase work type, a colon, and a space. Omit brackets.
+  For example, use `feat: Define the work item experience`.
+  Common work types include `feat`, `fix`, `refactor`, `test`, `docs`, and `chore`.
+- Describe the change in sentence case. Keep the subject under 70
+  characters and omit the trailing period.
+- In any `~/.dotfiles` repo, prefix the subject with a tag of the form
+  `type[focus]: `, for example: `feat[org]: `, `fix[git]: `, or `chore[utils]: `.
 
 **Body (1-3 short paragraphs, hard-wrapped at 72 columns)**
 - Apply BLUF. Make the first paragraph a one- or two-sentence statement of what the change does, in plain terms. Put the reason, root cause, and side effects in the paragraphs after it.
@@ -41,7 +54,12 @@ Make commmits as you work. Write commit messages as a sequence of small, increme
 - Don't paste long tool output (advisory dumps, stack traces) unless the commit is specifically about that output.
 
 **Process**
-- Only commit when explicitly asked. Never push unless asked.
+- When the issue, branch, or user request identifies a ticket, append
+  its uppercase key as a final trailer, for example `Ticket: DS-185`.
+  Separate it from the body with a blank line. Keep the key out of the
+  subject. Omit the trailer when no ticket applies.
+- Commit only changes that belong to the requested work. Leave unrelated
+  changes intact. Never push without explicit user authorization.
 - Stage by logical group so each commit builds and passes on its own; keep lint-only or generated changes with the change that caused them.
 
 ## Pull request descriptions
