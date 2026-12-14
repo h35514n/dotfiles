@@ -17,6 +17,7 @@
 	autocrlf = input
 	editor   = vim
 	excludesfile = ~/.dotfiles/config/git/ignore
+	commentChar = ";"
 
 [color "diff"]
 	commit     = green
