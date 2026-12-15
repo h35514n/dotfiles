@@ -77,6 +77,16 @@ A PR description proposes a change against the base branch. The change has not l
 - Keep Testing code blocks copy-paste ready. Put no comments in the block, because reviewers may copy it into a terminal. Describe each command's expected result in a bullet below the block. Use real arguments, not placeholders. Use a loop for repeated commands (for example, `for env in dev qa sandbox prod; do ...; done`). Put every command that backs a claim in the block. If a claim has no command, list it under "Not verified".
 - Say which ticket this PR resolves and which tickets still need other action, such as runtime config changes.
 
+## Pull request images
+
+To attach images to a PR, use `gh pr edit` with one `--attach` flag per image.
+
+```bash
+gh pr edit 43 \
+  --attach tmp/screenshots/standup-light.png \
+  --attach tmp/screenshots/standup-dark.png
+```
+
 ## Shell tools
 
 - Check the available tool implementation before relying on platform-specific flags. On this machine, unprefixed common tools usually resolve to GNU versions; use GNU flags when verified.
