@@ -22,4 +22,5 @@ Installation (macOS)
 
    Stick around to enter your password as needed.
 
-   See the [Linux installation notes](./linux/README.md) for Linux.
+   See the [Linux installation notes](./linux/README.md) for Linux and the
+   [Windows installation notes](./windows/README.md) for Windows.

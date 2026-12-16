@@ -1,0 +1,8 @@
+# Windows-only git settings. windows/setup.ps1 includes this file from
+# ~/.gitconfig after config/git/config, so these values win.
+
+[core]
+	# Git for Windows puts its own /usr/bin first on PATH, so a bare `vim` would
+	# start Git's bundled vim, which does not read ~/_vimrc. Use scoop's native
+	# vim instead. Git runs this through sh, which expands $HOME.
+	editor = \"$HOME/scoop/shims/vim.exe\"

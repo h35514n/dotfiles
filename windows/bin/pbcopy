@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+
+# Clipboard shim for Git Bash on Windows. The shell/git scripts pipe to pbcopy.
+
+exec clip.exe

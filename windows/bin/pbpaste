@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+
+# Clipboard shim for Git Bash on Windows.
+
+powershell.exe -NoProfile -Command Get-Clipboard | tr -d '\r'

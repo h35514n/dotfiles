@@ -1,0 +1,11 @@
+" Windows Vim bootstrap. The ~/_vimrc shim written by windows/setup.ps1 sources
+" this file. setup.ps1 also links ~/.config/vim to the repo's vim/ directory, so
+" vim/vimrc finds its files at the default $XDG_CONFIG_HOME/vim.
+
+" vim/autoload/plug.vim is a git symlink. Without symlink support, git checks it
+" out as a text stub. setup.ps1 links ~/.local/share/vim/vim-plug/autoload to
+" the vim-plug submodule; putting that directory first in 'runtimepath' makes
+" Vim load the real plug.vim instead of the stub.
+set runtimepath^=~/.local/share/vim/vim-plug
+
+source ~/.config/vim/vimrc
