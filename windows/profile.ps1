@@ -11,6 +11,7 @@ $env:SHELL_CONFIG_DIR = Join-Path $env:DOTFILES_DIR 'shell'
 & {
   $prepend = @(
     (Join-Path $env:DOTFILES_DIR 'windows\bin')
+    (Join-Path $env:DOTFILES_DIR 'bin')
     (Join-Path $env:SHELL_CONFIG_DIR 'git')
     (Join-Path $env:SHELL_CONFIG_DIR 'utils')
   )
@@ -54,6 +55,11 @@ function Get-GitBash {
     $global:DotfilesGitBash = if ($candidate -and (Test-Path $candidate)) { $candidate } else { 'bash' }
   }
   $global:DotfilesGitBash
+}
+
+# bin/repositories-update is an extensionless bash script, so run it with bash.
+function repositories-update {
+  & (Get-GitBash) (Join-Path $env:DOTFILES_DIR 'bin/repositories-update') @args
 }
 
 # Port of shell/git/g: with no arguments, show short status. Otherwise prefer a
