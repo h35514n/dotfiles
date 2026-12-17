@@ -12,3 +12,10 @@
 	# Reflection's ssh-keygen comes first on PATH and does not support -Y, so
 	# point git at the Windows OpenSSH build.
 	program = C:/Windows/System32/OpenSSH/ssh-keygen.exe
+
+# Do not sign on Windows. The signing key needs a passphrase, and starting the
+# ssh-agent service on a VA GFE needs admin rights, so every commit would prompt.
+[commit]
+	gpgsign = false
+[tag]
+	gpgsign = false

@@ -67,7 +67,8 @@ Files
   native Vim, because Git for Windows would otherwise start its bundled Vim,
   which does not read `~/_vimrc`. Sets `gpg.ssh.program` to the Windows
   OpenSSH `ssh-keygen`, because the Micro Focus Reflection `ssh-keygen` on
-  PATH cannot sign commits.
+  PATH cannot sign commits. Turns off commit and tag signing, because starting
+  `ssh-agent` on a VA GFE needs admin rights.
 - `vimrc`: puts a real `autoload/plug.vim` first in `runtimepath`, then loads
   `vim/vimrc`. Without symlink support, git checks out
   `vim/autoload/plug.vim` as a text stub.
