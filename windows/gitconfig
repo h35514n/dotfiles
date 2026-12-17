@@ -6,3 +6,9 @@
 	# start Git's bundled vim, which does not read ~/_vimrc. Use scoop's native
 	# vim instead. Git runs this through sh, which expands $HOME.
 	editor = \"$HOME/scoop/shims/vim.exe\"
+
+[gpg "ssh"]
+	# SSH commit signing runs `ssh-keygen -Y sign`. On VA GFEs, Micro Focus
+	# Reflection's ssh-keygen comes first on PATH and does not support -Y, so
+	# point git at the Windows OpenSSH build.
+	program = C:/Windows/System32/OpenSSH/ssh-keygen.exe
